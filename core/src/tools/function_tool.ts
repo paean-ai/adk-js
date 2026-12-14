@@ -5,9 +5,12 @@
  */
 
 import {FunctionDeclaration, Schema, Type} from '@google/genai';
-import {type infer as zInfer, ZodObject} from 'zod';
 
-import {isZodObject, zodObjectToSchema} from '../utils/simple_zod_to_json.js';
+import {
+  isZodObject,
+  type ToolZodObject,
+  zodObjectToSchema,
+} from '../utils/simple_zod_to_json.js';
 
 import {BaseTool, RunAsyncToolRequest} from './base_tool.js';
 import {ToolContext} from './tool_context.js';
@@ -15,14 +18,13 @@ import {ToolContext} from './tool_context.js';
 /**
  * Input parameters of the function tool.
  */
-export type ToolInputParameters =|undefined|ZodObject<any>|Schema;
+export type ToolInputParameters = undefined|ToolZodObject|Schema;
 
 /*
  * The arguments of the function tool.
  */
 export type ToolExecuteArgument<TParameters extends ToolInputParameters> =
-    TParameters extends ZodObject<any>?
-    zInfer<TParameters>:
+    TParameters extends ToolZodObject ? TParameters['_output'] :
     TParameters extends Schema ? unknown : string;
 
 /*
@@ -111,7 +113,7 @@ export class FunctionTool<
   override async runAsync(req: RunAsyncToolRequest): Promise<unknown> {
     try {
       let validatedArgs: unknown = req.args;
-      if (this.parameters instanceof ZodObject) {
+      if (isZodObject(this.parameters)) {
         validatedArgs = this.parameters.parse(req.args);
       }
       return await this.execute(

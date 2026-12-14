@@ -5,19 +5,30 @@
  */
 
 import {Schema, Type} from '@google/genai';
-import {z, ZodObject, ZodTypeAny} from 'zod';
+import {z} from 'zod';
+import type {ZodObject as LegacyObject, ZodTypeAny} from 'zod/v3';
 
-/**
- * Returns true if the given object is a V3 ZodObject.
- */
-export function isZodObject(obj: unknown): obj is ZodObject<any> {
-  return (
-      obj !== null && typeof obj === 'object' &&
-      (obj as any)._def?.typeName === 'ZodObject');
+import {zod4ObjectToSchema} from './zod4_to_schema.js';
+
+export type ToolZodObject = z.ZodObject | LegacyObject<any>;
+
+// Older callers can supply a schema from their own Zod 3 installation.
+// Do not import a second validator at runtime or rely on package identity.
+export function isZodObject(obj: unknown): obj is ToolZodObject {
+  if (obj instanceof z.ZodObject) return true;
+  if (!obj || typeof obj !== 'object') return false;
+  const candidate = obj as Partial<LegacyObject<any>>;
+  return candidate._def?.typeName === 'ZodObject' &&
+      typeof candidate.parse === 'function';
 }
 
-// TODO(b/425992518): consider conversion to FunctionDeclaration directly.
+export function zodObjectToSchema(schema: ToolZodObject): Schema {
+  if (!isZodObject(schema)) throw new Error('Expected a ZodObject');
+  if (schema instanceof z.ZodObject) return zod4ObjectToSchema(schema);
+  return legacyObjectToSchema(schema);
+}
 
+// Zod 3 compatibility for callers that have not migrated yet.
 function parseZodType(zodType: ZodTypeAny): Schema|undefined {
   const def = zodType._def;
   if (!def) {
@@ -35,7 +46,7 @@ function parseZodType(zodType: ZodTypeAny): Schema|undefined {
   };
 
   switch (def.typeName) {
-    case z.ZodFirstPartyTypeKind.ZodString:
+    case 'ZodString':
       result.type = Type.STRING;
       for (const check of def.checks || []) {
         if (check.kind === 'min')
@@ -53,7 +64,7 @@ function parseZodType(zodType: ZodTypeAny): Schema|undefined {
       }
       return returnResult(result);
 
-    case z.ZodFirstPartyTypeKind.ZodNumber:
+    case 'ZodNumber':
       result.type = Type.NUMBER;
       for (const check of def.checks || []) {
         if (check.kind === 'min')
@@ -65,23 +76,24 @@ function parseZodType(zodType: ZodTypeAny): Schema|undefined {
       }
       return returnResult(result);
 
-    case z.ZodFirstPartyTypeKind.ZodBoolean:
+    case 'ZodBoolean':
       result.type = Type.BOOLEAN;
       return returnResult(result);
 
-    case z.ZodFirstPartyTypeKind.ZodArray:
+    case 'ZodArray':
       result.type = Type.ARRAY;
       result.items = parseZodType(def.type);
       if (def.minLength) result.minItems = def.minLength.value.toString();
       if (def.maxLength) result.maxItems = def.maxLength.value.toString();
       return returnResult(result);
 
-    case z.ZodFirstPartyTypeKind.ZodObject: {
-      const nestedSchema = zodObjectToSchema(zodType as ZodObject<any>);
+    case 'ZodObject': {
+      const nestedSchema = legacyObjectToSchema(zodType as LegacyObject<any>);
       return nestedSchema as Schema;
     }
 
-    case z.ZodFirstPartyTypeKind.ZodLiteral:
+    case 'ZodLiteral':
+      if (def.value === null) return {...result, type: Type.NULL};
       const literalType = typeof def.value;
       result.enum = [def.value.toString()];
 
@@ -91,31 +103,29 @@ function parseZodType(zodType: ZodTypeAny): Schema|undefined {
         result.type = Type.NUMBER;
       } else if (literalType === 'boolean') {
         result.type = Type.BOOLEAN;
-      } else if (def.value === null) {
-        result.type = Type.NULL;
       } else {
         throw new Error(`Unsupported ZodLiteral value type: ${literalType}`);
       }
 
       return returnResult(result);
 
-    case z.ZodFirstPartyTypeKind.ZodEnum:
+    case 'ZodEnum':
       result.type = Type.STRING;
       result.enum = def.values;
       return returnResult(result);
 
-    case z.ZodFirstPartyTypeKind.ZodNativeEnum:
+    case 'ZodNativeEnum':
       result.type = Type.STRING;
       result.enum = Object.values(def.values);
       return returnResult(result);
 
-    case z.ZodFirstPartyTypeKind.ZodUnion:
+    case 'ZodUnion':
       result.anyOf = def.options.map(parseZodType);
       return returnResult(result);
 
-    case z.ZodFirstPartyTypeKind.ZodOptional:
+    case 'ZodOptional':
       return parseZodType(def.innerType);
-    case z.ZodFirstPartyTypeKind.ZodNullable:
+    case 'ZodNullable':
       const nullableInner = parseZodType(def.innerType);
       return nullableInner ?
           returnResult({
@@ -123,61 +133,43 @@ function parseZodType(zodType: ZodTypeAny): Schema|undefined {
             ...(description && {description})
           }) :
           returnResult({type: Type.NULL, ...(description && {description})});
-    case z.ZodFirstPartyTypeKind.ZodDefault:
+    case 'ZodDefault':
       const defaultInner = parseZodType(def.innerType);
       if (defaultInner) defaultInner.default = def.defaultValue();
       return defaultInner;
-    case z.ZodFirstPartyTypeKind.ZodBranded:
+    case 'ZodBranded':
       return parseZodType(def.type);
-    case z.ZodFirstPartyTypeKind.ZodReadonly:
+    case 'ZodReadonly':
       return parseZodType(def.innerType);
-    case z.ZodFirstPartyTypeKind.ZodNull:
+    case 'ZodNull':
       result.type = Type.NULL;
       return returnResult(result);
-    case z.ZodFirstPartyTypeKind.ZodAny:
-    case z.ZodFirstPartyTypeKind.ZodUnknown:
+    case 'ZodAny':
+    case 'ZodUnknown':
       return returnResult({...(description && {description})});
     default:
       throw new Error(`Unsupported Zod type: ${def.typeName}`);
   }
 }
 
-export function zodObjectToSchema(schema: ZodObject<any>): Schema {
-  if (schema._def.typeName !== z.ZodFirstPartyTypeKind.ZodObject) {
-    throw new Error('Expected a ZodObject');
-  }
-
+function legacyObjectToSchema(schema: LegacyObject<any>): Schema {
   const shape = schema.shape;
-  const properties: Record<string, Schema> = {};
+  const properties: Record<string, Schema> = Object.create(null);
   const required: string[] = [];
 
-  for (const key in shape) {
+  for (const key of Object.keys(shape)) {
     const fieldSchema = shape[key];
     const parsedField = parseZodType(fieldSchema);
     if (parsedField) {
       properties[key] = parsedField;
     }
 
-    let currentSchema = fieldSchema;
-    let isOptional = false;
-    while (currentSchema._def.typeName ===
-               z.ZodFirstPartyTypeKind.ZodOptional ||
-           currentSchema._def.typeName === z.ZodFirstPartyTypeKind.ZodDefault) {
-        isOptional = true;
-      currentSchema = currentSchema._def.innerType;
-    }
-    if (!isOptional) {
+    const kind = fieldSchema._def.typeName;
+    if (kind !== 'ZodOptional' && kind !== 'ZodDefault') {
       required.push(key);
     }
   }
 
-  const catchall = schema._def.catchall;
-  let additionalProperties: boolean|Schema = false;
-  if (catchall && catchall._def.typeName !== z.ZodFirstPartyTypeKind.ZodNever) {
-    additionalProperties = parseZodType(catchall) || true;
-  } else {
-    additionalProperties = schema._def.unknownKeys === 'passthrough';
-  }
   return {
     type: Type.OBJECT,
     properties,

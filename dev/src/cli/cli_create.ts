@@ -290,7 +290,7 @@ export async function createAgent(options: AgentCreationOptions) {
     await execPromise(`npm install typescript --save-dev`, { cwd: agentDir });
   }
   await execPromise(
-      `npm install @paean-ai/adk @paean-ai/adk-devtools zod@3.25.76 dotenv`,
+      `npm install @paean-ai/adk @paean-ai/adk-devtools zod@^4.6.7 dotenv`,
       {cwd: agentDir});
 
   const files = await listFiles(agentDir);
