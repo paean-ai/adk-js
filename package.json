@@ -10,7 +10,7 @@
     "url": "https://github.com/paean-ai/adk-js"
   },
   "scripts": {
-    "build": "bun run --filter '*' build",
+    "build": "bun run --cwd core build && bun run --cwd dev build",
     "clean": "bun run --filter '*' clean",
     "clean:all": "rm -rf ./node_modules && bun run --filter '*' clean:all",
     "lint": "eslint **/*.ts",
